@@ -5,6 +5,8 @@ import { fileURLToPath } from 'url';
 import {
   AisFeedResponse,
   MarineWeather,
+  SeaLevelPoint,
+  TideSummary,
   VesselData,
 } from './src/types/maritime.ts';
 import {
@@ -248,12 +250,68 @@ async function fetchLiveAisFeed(force = false): Promise<AisFeedResponse> {
   return response;
 }
 
+const depthCache = new Map<
+  string,
+  { seabedDepthM: number | null; depthSource: string | null; fetchedAt: number }
+>();
+const DEPTH_TTL_MS = 60 * 60 * 1000;
+
+async function fetchBathymetry(
+  lat: number,
+  lon: number,
+): Promise<{ seabedDepthM: number | null; depthSource: string | null }> {
+  const depthKey = `${lat.toFixed(3)},${lon.toFixed(3)}`;
+  const cached = depthCache.get(depthKey);
+  const now = Date.now();
+  if (cached && now - cached.fetchedAt < DEPTH_TTL_MS) {
+    return { seabedDepthM: cached.seabedDepthM, depthSource: cached.depthSource };
+  }
+
+  let seabedDepthM: number | null = null;
+  let depthSource: string | null = null;
+
+  try {
+    const url = `https://rest.emodnet-bathymetry.eu/depth_sample?geom=POINT(${lon.toFixed(5)}%20${lat.toFixed(5)})`;
+    const res = await fetch(url, { signal: AbortSignal.timeout(6000) });
+    if (res.ok) {
+      const json = (await res.json()) as {
+        avg?: number | null;
+        smoothed?: number | null;
+        reference?: { identifier?: string };
+      };
+      const raw =
+        typeof json.avg === 'number'
+          ? json.avg
+          : typeof json.smoothed === 'number'
+            ? json.smoothed
+            : null;
+      if (raw !== null && raw < 0) {
+        seabedDepthM = Number(Math.abs(raw).toFixed(1));
+        const refId = json.reference?.identifier?.trim();
+        depthSource = refId ? `EMODnet (${refId})` : 'EMODnet Bathymetry';
+      }
+    }
+  } catch {
+    // Bathymetry optional if upstream unavailable
+  }
+
+  depthCache.set(depthKey, { seabedDepthM, depthSource, fetchedAt: now });
+  return { seabedDepthM, depthSource };
+}
+
 async function fetchMarineWeather(lat: number, lon: number): Promise<MarineWeather> {
   const key = `${lat.toFixed(2)},${lon.toFixed(2)}`;
   const cached = weatherCache.get(key);
   const now = Date.now();
+  const depthPromise = fetchBathymetry(lat, lon);
+
   if (cached && now - cached.fetchedAt < WEATHER_TTL_MS) {
-    return cached.data;
+    const depth = await depthPromise;
+    return {
+      ...cached.data,
+      seabedDepthM: depth.seabedDepthM,
+      depthSource: depth.depthSource,
+    };
   }
 
   const forecastUrl =
@@ -263,11 +321,13 @@ async function fetchMarineWeather(lat: number, lon: number): Promise<MarineWeath
 
   const marineUrl =
     `https://marine-api.open-meteo.com/v1/marine?latitude=${lat.toFixed(4)}&longitude=${lon.toFixed(4)}` +
-    `&current=wave_height,wave_direction,wave_period`;
+    `&current=wave_height,wave_direction,wave_period,sea_level_height_msl,ocean_current_velocity,ocean_current_direction` +
+    `&hourly=sea_level_height_msl&forecast_days=2&timezone=auto`;
 
-  const [forecastRes, marineRes] = await Promise.allSettled([
-    fetch(forecastUrl, { signal: AbortSignal.timeout(8000) }),
-    fetch(marineUrl, { signal: AbortSignal.timeout(8000) }),
+  const [forecastRes, marineRes, depthInfo] = await Promise.all([
+    fetch(forecastUrl, { signal: AbortSignal.timeout(8000) }).catch(() => null),
+    fetch(marineUrl, { signal: AbortSignal.timeout(8000) }).catch(() => null),
+    depthPromise,
   ]);
 
   let temperatureC: number | null = null;
@@ -278,8 +338,8 @@ async function fetchMarineWeather(lat: number, lon: number): Promise<MarineWeath
   let visibilityM: number | null = null;
   let weatherCode: number | null = null;
 
-  if (forecastRes.status === 'fulfilled' && forecastRes.value.ok) {
-    const fJson = (await forecastRes.value.json()) as {
+  if (forecastRes && forecastRes.ok) {
+    const fJson = (await forecastRes.json()) as {
       current?: Record<string, number | null>;
     };
     const cur = fJson.current ?? {};
@@ -297,16 +357,97 @@ async function fetchMarineWeather(lat: number, lon: number): Promise<MarineWeath
   let waveHeightM: number | null = null;
   let wavePeriodS: number | null = null;
   let waveDirectionDeg: number | null = null;
+  let seaLevelM: number | null = null;
+  let oceanCurrentSpeedMs: number | null = null;
+  let oceanCurrentDirDeg: number | null = null;
+  let seaLevelTrend: MarineWeather['seaLevelTrend'] = null;
+  let seaLevelChange3hCm: number | null = null;
+  let tideSummary: TideSummary | null = null;
 
-  if (marineRes.status === 'fulfilled' && marineRes.value.ok) {
-    const mJson = (await marineRes.value.json()) as {
-      current?: Record<string, number | null>;
+  if (marineRes && marineRes.ok) {
+    const mJson = (await marineRes.json()) as {
+      current?: Record<string, number | string | null>;
+      hourly?: {
+        time?: string[];
+        sea_level_height_msl?: (number | null)[];
+      };
     };
     const cur = mJson.current ?? {};
     waveHeightM = typeof cur.wave_height === 'number' ? cur.wave_height : null;
     wavePeriodS = typeof cur.wave_period === 'number' ? cur.wave_period : null;
     waveDirectionDeg =
       typeof cur.wave_direction === 'number' ? cur.wave_direction : null;
+    seaLevelM =
+      typeof cur.sea_level_height_msl === 'number'
+        ? Number(cur.sea_level_height_msl.toFixed(2))
+        : null;
+    oceanCurrentSpeedMs =
+      typeof cur.ocean_current_velocity === 'number'
+        ? Number((cur.ocean_current_velocity / 3.6).toFixed(2))
+        : null;
+    oceanCurrentDirDeg =
+      typeof cur.ocean_current_direction === 'number'
+        ? cur.ocean_current_direction
+        : null;
+
+    // Parse 24h hourly sea level & tide extremes
+    const times = mJson.hourly?.time ?? [];
+    const levels = mJson.hourly?.sea_level_height_msl ?? [];
+    if (times.length > 0 && levels.length === times.length) {
+      const currentIsoPrefix =
+        typeof cur.time === 'string' ? cur.time.slice(0, 13) : new Date(now).toISOString().slice(0, 13);
+      let startIdx = times.findIndex((t) => t.slice(0, 13) >= currentIsoPrefix);
+      if (startIdx < 0) startIdx = 0;
+
+      const series24h: SeaLevelPoint[] = [];
+      for (let i = startIdx; i < Math.min(times.length, startIdx + 25); i += 1) {
+        const val = levels[i];
+        if (typeof val === 'number') {
+          series24h.push({
+            time: times[i],
+            cm: Math.round(val * 100),
+          });
+        }
+      }
+
+      if (series24h.length >= 4) {
+        const delta3h = series24h[3].cm - series24h[0].cm;
+        seaLevelChange3hCm = delta3h;
+        seaLevelTrend = delta3h >= 2 ? 'rising' : delta3h <= -2 ? 'falling' : 'steady';
+      }
+
+      if (series24h.length > 0) {
+        let minPt = series24h[0];
+        let maxPt = series24h[0];
+        let nextHigh: SeaLevelPoint | null = null;
+        let nextLow: SeaLevelPoint | null = null;
+
+        for (let i = 0; i < series24h.length; i += 1) {
+          const p = series24h[i];
+          if (p.cm < minPt.cm) minPt = p;
+          if (p.cm > maxPt.cm) maxPt = p;
+          if (i > 0 && i < series24h.length - 1) {
+            const prev = series24h[i - 1].cm;
+            const next = series24h[i + 1].cm;
+            if (!nextHigh && p.cm >= prev && p.cm > next) nextHigh = p;
+            if (!nextLow && p.cm <= prev && p.cm < next) nextLow = p;
+          }
+        }
+        if (!nextHigh) nextHigh = maxPt;
+        if (!nextLow) nextLow = minPt;
+
+        tideSummary = {
+          min24hCm: minPt.cm,
+          max24hCm: maxPt.cm,
+          range24hCm: maxPt.cm - minPt.cm,
+          nextHighTime: nextHigh.time,
+          nextHighCm: nextHigh.cm,
+          nextLowTime: nextLow.time,
+          nextLowCm: nextLow.cm,
+          series24h,
+        };
+      }
+    }
   }
 
   const windSpeedKn =
@@ -341,6 +482,20 @@ async function fetchMarineWeather(lat: number, lon: number): Promise<MarineWeath
     });
   }
 
+  if (seaLevelM !== null && seaLevelM <= -0.5) {
+    hazards.push({
+      severity: 'warning',
+      title: 'Matala merivesi',
+      detail: `Merenkorkeus ${Math.round(seaLevelM * 100)} cm keskiveden alapuolella.`,
+    });
+  } else if (seaLevelM !== null && seaLevelM >= 0.85) {
+    hazards.push({
+      severity: 'warning',
+      title: 'Korkea merivesi',
+      detail: `Merenkorkeus +${Math.round(seaLevelM * 100)} cm keskiveden yläpuolella.`,
+    });
+  }
+
   if (visibilityM !== null && visibilityM < 1000) {
     hazards.push({
       severity: 'warning',
@@ -366,6 +521,14 @@ async function fetchMarineWeather(lat: number, lon: number): Promise<MarineWeath
     waveHeightM,
     wavePeriodS,
     waveDirectionDeg,
+    seabedDepthM: depthInfo.seabedDepthM,
+    depthSource: depthInfo.depthSource,
+    seaLevelM,
+    seaLevelTrend,
+    seaLevelChange3hCm,
+    oceanCurrentSpeedMs,
+    oceanCurrentDirDeg,
+    tideSummary,
     hazards,
   };
 

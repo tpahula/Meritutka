@@ -1,12 +1,16 @@
 import React from 'react';
 import {
   AlertTriangle,
+  Anchor,
+  ArrowDownRight,
+  ArrowUpRight,
   Cloud,
   CloudRain,
   Compass,
   Eye,
   Gauge,
   MapPin,
+  Minus,
   Navigation,
   RefreshCw,
   ShieldAlert,
@@ -387,6 +391,276 @@ export const VesselDetailPanel: React.FC<VesselDetailPanelProps> = ({
                 </span>
               </div>
             </div>
+          )}
+        </section>
+
+        {/* Bathymetry, Ship Draught & Under Keel Clearance (Syvyystiedot) */}
+        <section className="px-5 py-4">
+          <div className="flex items-center justify-between">
+            <h3 className="text-xs font-semibold text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
+              <Anchor className="w-3.5 h-3.5 text-sky-500" />
+              <span>Syvyys ja kölinvaravesi</span>
+            </h3>
+            {weather?.depthSource && (
+              <span className="text-[11px] text-slate-500 dark:text-slate-400 truncate max-w-[140px]">
+                {weather.depthSource}
+              </span>
+            )}
+          </div>
+
+          {(() => {
+            const seabed = weather?.seabedDepthM ?? null;
+            const seaLvl = weather?.seaLevelM ?? 0;
+            const effectiveDepth =
+              seabed !== null ? Number(Math.max(0, seabed + seaLvl).toFixed(1)) : null;
+            const draught = vessel.draught;
+            const ukc =
+              effectiveDepth !== null && draught !== null
+                ? Number((effectiveDepth - draught).toFixed(1))
+                : null;
+            const isMooredOrAnchored = vessel.navStat === 1 || vessel.navStat === 5;
+            const isLowUkc = ukc !== null && ukc < 2.0 && !isMooredOrAnchored && vessel.sog >= 1.5;
+
+            return (
+              <div className="mt-3 space-y-2.5">
+                {isLowUkc && (
+                  <div className="rounded-lg border border-amber-200 dark:border-amber-900/60 bg-amber-50/70 dark:bg-amber-950/30 px-3 py-2 text-xs text-amber-800 dark:text-amber-300 flex items-start gap-2">
+                    <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                    <div>
+                      <div className="font-semibold">Matala kölinvaravesi (UKC)</div>
+                      <div className="opacity-90 mt-0.5">
+                        Arvioitu varavesi kölin alla on vain {ukc.toFixed(1)} m (syväys {draught} m).
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                <div className="grid grid-cols-2 gap-px bg-slate-200 dark:bg-slate-800 rounded-lg overflow-hidden border border-slate-200 dark:border-slate-800">
+                  <div className="bg-white dark:bg-slate-900/80 p-3">
+                    <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                      Aluksen syväys (AIS)
+                    </div>
+                    <div className="mt-1 font-mono text-sm font-semibold text-slate-900 dark:text-slate-100">
+                      {draught !== null ? `${draught.toFixed(1)} m` : 'Ei ilmoitettu'}
+                    </div>
+                  </div>
+
+                  <div className="bg-white dark:bg-slate-900/80 p-3">
+                    <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                      Merenpohjan syvyys
+                    </div>
+                    <div className="mt-1 font-mono text-sm font-semibold text-slate-900 dark:text-slate-100">
+                      {seabed !== null ? `${seabed.toFixed(1)} m` : 'Satama / matalikko'}
+                    </div>
+                  </div>
+
+                  <div className="bg-white dark:bg-slate-900/80 p-3">
+                    <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                      Todellinen vesisyvyys
+                    </div>
+                    <div className="mt-1 font-mono text-sm font-semibold text-slate-900 dark:text-slate-100">
+                      {effectiveDepth !== null ? `${effectiveDepth.toFixed(1)} m` : '—'}
+                    </div>
+                  </div>
+
+                  <div className="bg-white dark:bg-slate-900/80 p-3">
+                    <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                      Kölinvaravesi (UKC)
+                    </div>
+                    <div
+                      className={`mt-1 font-mono text-sm font-semibold ${
+                        ukc === null
+                          ? 'text-slate-900 dark:text-slate-100'
+                          : ukc < 1.5
+                            ? 'text-amber-600 dark:text-amber-400'
+                            : 'text-emerald-600 dark:text-emerald-400'
+                      }`}
+                    >
+                      {ukc !== null ? `${ukc.toFixed(1)} m` : '—'}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
+        </section>
+
+        {/* Sea Level & Tide Forecast (Merenkorkeus & Vuorovesi) */}
+        <section className="px-5 py-4">
+          <div className="flex items-center justify-between">
+            <h3 className="text-xs font-semibold text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
+              <Waves className="w-3.5 h-3.5 text-sky-500" />
+              <span>Merenkorkeus ja vuorovesi</span>
+            </h3>
+            {weather?.seaLevelTrend && (
+              <span className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-600 dark:text-slate-300">
+                {weather.seaLevelTrend === 'rising' ? (
+                  <>
+                    <ArrowUpRight className="w-3.5 h-3.5 text-sky-500" />
+                    <span>Nouseva</span>
+                  </>
+                ) : weather.seaLevelTrend === 'falling' ? (
+                  <>
+                    <ArrowDownRight className="w-3.5 h-3.5 text-amber-500" />
+                    <span>Laskeva</span>
+                  </>
+                ) : (
+                  <>
+                    <Minus className="w-3.5 h-3.5 text-slate-400" />
+                    <span>Tasainen</span>
+                  </>
+                )}
+              </span>
+            )}
+          </div>
+
+          {weather && (weather.seaLevelM !== null || weather.tideSummary) ? (
+            <div className="mt-3 space-y-3">
+              <div className="grid grid-cols-2 gap-px bg-slate-200 dark:bg-slate-800 rounded-lg overflow-hidden border border-slate-200 dark:border-slate-800">
+                <div className="bg-white dark:bg-slate-900/80 p-3">
+                  <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                    Merenkorkeus (MSL)
+                  </div>
+                  <div className="mt-1 font-mono text-sm font-semibold text-slate-900 dark:text-slate-100">
+                    {weather.seaLevelM !== null
+                      ? `${weather.seaLevelM >= 0 ? '+' : ''}${Math.round(weather.seaLevelM * 100)} cm`
+                      : '—'}
+                    {weather.seaLevelChange3hCm !== null && (
+                      <span className="ml-1.5 text-[11px] font-normal text-slate-500">
+                        ({weather.seaLevelChange3hCm >= 0 ? '+' : ''}
+                        {weather.seaLevelChange3hCm} cm / 3h)
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                <div className="bg-white dark:bg-slate-900/80 p-3">
+                  <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                    Merivirta
+                  </div>
+                  <div className="mt-1 font-mono text-sm font-semibold text-slate-900 dark:text-slate-100">
+                    {weather.oceanCurrentSpeedMs !== null
+                      ? `${weather.oceanCurrentSpeedMs.toFixed(2)} m/s`
+                      : '—'}
+                    {weather.oceanCurrentDirDeg !== null && (
+                      <span className="ml-1.5 text-[11px] font-normal text-slate-500">
+                        {formatCompassDirection(weather.oceanCurrentDirDeg)}
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                {weather.tideSummary && (
+                  <>
+                    <div className="bg-white dark:bg-slate-900/80 p-3">
+                      <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                        Seuraava ylävesi
+                      </div>
+                      <div className="mt-1 font-mono text-sm font-semibold text-slate-900 dark:text-slate-100">
+                        {weather.tideSummary.nextHighCm !== null
+                          ? `${weather.tideSummary.nextHighCm >= 0 ? '+' : ''}${weather.tideSummary.nextHighCm} cm`
+                          : '—'}
+                        {weather.tideSummary.nextHighTime && (
+                          <span className="ml-1.5 text-[11px] font-normal text-slate-500">
+                            klo {weather.tideSummary.nextHighTime.slice(11, 16)}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="bg-white dark:bg-slate-900/80 p-3">
+                      <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                        Seuraava alavesi
+                      </div>
+                      <div className="mt-1 font-mono text-sm font-semibold text-slate-900 dark:text-slate-100">
+                        {weather.tideSummary.nextLowCm !== null
+                          ? `${weather.tideSummary.nextLowCm >= 0 ? '+' : ''}${weather.tideSummary.nextLowCm} cm`
+                          : '—'}
+                        {weather.tideSummary.nextLowTime && (
+                          <span className="ml-1.5 text-[11px] font-normal text-slate-500">
+                            klo {weather.tideSummary.nextLowTime.slice(11, 16)}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  </>
+                )}
+              </div>
+
+              {/* 24h Sea Level & Tide Curve */}
+              {weather.tideSummary && weather.tideSummary.series24h.length > 2 && (() => {
+                const pts = weather.tideSummary.series24h;
+                const minV = Math.min(0, weather.tideSummary.min24hCm) - 4;
+                const maxV = Math.max(0, weather.tideSummary.max24hCm) + 4;
+                const span = Math.max(10, maxV - minV);
+                const w = 280;
+                const h = 64;
+                const zeroY = h - ((0 - minV) / span) * h;
+
+                const coords = pts.map((p, idx) => {
+                  const x = (idx / (pts.length - 1)) * w;
+                  const y = h - ((p.cm - minV) / span) * h;
+                  return { x, y };
+                });
+
+                const linePath = coords
+                  .map((c, idx) => `${idx === 0 ? 'M' : 'L'} ${c.x.toFixed(1)} ${c.y.toFixed(1)}`)
+                  .join(' ');
+                const areaPath = `${linePath} L ${w} ${h} L 0 ${h} Z`;
+
+                return (
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400">
+                      <span>24 h vedenkorkeusennuste</span>
+                      <span className="font-mono">
+                        Vaihtelu {weather.tideSummary.range24hCm} cm
+                      </span>
+                    </div>
+                    <svg
+                      viewBox={`0 0 ${w} ${h}`}
+                      className="w-full h-16 rounded-md bg-slate-50 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-800"
+                      role="img"
+                      aria-label="24 tunnin merenkorkeus- ja vuorovesikäyrä"
+                    >
+                      <line
+                        x1="0"
+                        y1={zeroY}
+                        x2={w}
+                        y2={zeroY}
+                        stroke="currentColor"
+                        className="text-slate-300 dark:text-slate-700"
+                        strokeDasharray="3 3"
+                        strokeWidth="1"
+                      />
+                      <path d={areaPath} className="fill-sky-500/15" />
+                      <path
+                        d={linePath}
+                        fill="none"
+                        stroke="#0ea5e9"
+                        strokeWidth="1.75"
+                        strokeLinejoin="round"
+                      />
+                      <circle cx={coords[0].x} cy={coords[0].y} r="3" fill="#0ea5e9" />
+                    </svg>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
+                      {vessel.lat >= 53.5 &&
+                      vessel.lat <= 66.2 &&
+                      vessel.lon >= 10 &&
+                      vessel.lon <= 30.5 &&
+                      weather.tideSummary.range24hCm < 35
+                        ? 'Itämerellä tähtitieteellinen vuorovesi on heikko (~2–5 cm); merenkorkeuden vaihtelu johtuu pääosin tuulesta ja ilmanpaineesta.'
+                        : `Vuorovesi- ja vedenkorkeusvaihtelu seuraavan 24 h aikana ${weather.tideSummary.min24hCm}…${weather.tideSummary.max24hCm} cm (MSL).`}
+                    </p>
+                  </div>
+                );
+              })()}
+            </div>
+          ) : (
+            <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">
+              {weatherLoading
+                ? 'Ladataan merenkorkeus- ja vuorovesitietoja...'
+                : 'Merenkorkeustietoa ei saatavilla tälle sijainnille.'}
+            </p>
           )}
         </section>
 

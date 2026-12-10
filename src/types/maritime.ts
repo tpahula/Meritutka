@@ -62,6 +62,22 @@ export interface AisFeedResponse {
   vessels: VesselData[];
 }
 
+export interface SeaLevelPoint {
+  time: string;
+  cm: number;
+}
+
+export interface TideSummary {
+  min24hCm: number;
+  max24hCm: number;
+  range24hCm: number;
+  nextHighTime: string | null;
+  nextHighCm: number | null;
+  nextLowTime: string | null;
+  nextLowCm: number | null;
+  series24h: SeaLevelPoint[];
+}
+
 export interface MarineWeather {
   lat: number;
   lon: number;
@@ -79,6 +95,14 @@ export interface MarineWeather {
   waveHeightM: number | null;
   wavePeriodS: number | null;
   waveDirectionDeg: number | null;
+  seabedDepthM: number | null;
+  depthSource: string | null;
+  seaLevelM: number | null;
+  seaLevelTrend: 'rising' | 'falling' | 'steady' | null;
+  seaLevelChange3hCm: number | null;
+  oceanCurrentSpeedMs: number | null;
+  oceanCurrentDirDeg: number | null;
+  tideSummary: TideSummary | null;
   hazards: {
     severity: AnomalySeverity;
     title: string;

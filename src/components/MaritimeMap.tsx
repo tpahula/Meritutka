@@ -435,6 +435,12 @@ export const MaritimeMap: React.FC<MaritimeMapProps> = ({
               <span className="font-mono">{hoveredInfo.vessel.sog.toFixed(1)} kn</span>
               <span aria-hidden="true">·</span>
               <span className="font-mono">{Math.round(hoveredInfo.vessel.cog)}°</span>
+              {hoveredInfo.vessel.draught !== null && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span className="font-mono">{hoveredInfo.vessel.draught.toFixed(1)} m</span>
+                </>
+              )}
             </div>
             {hoveredInfo.severity && (
               <div

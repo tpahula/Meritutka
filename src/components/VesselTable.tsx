@@ -18,7 +18,7 @@ interface VesselTableProps {
   onSelectVessel: (vessel: VesselData) => void;
 }
 
-type SortKey = 'name' | 'sog' | 'category' | 'anomalies';
+type SortKey = 'name' | 'sog' | 'draught' | 'category' | 'anomalies';
 
 export const VesselTable: React.FC<VesselTableProps> = ({
   vessels,
@@ -37,6 +37,8 @@ export const VesselTable: React.FC<VesselTableProps> = ({
         cmp = a.name.localeCompare(b.name, 'fi');
       } else if (sortKey === 'sog') {
         cmp = a.sog - b.sog;
+      } else if (sortKey === 'draught') {
+        cmp = (a.draught ?? -1) - (b.draught ?? -1);
       } else if (sortKey === 'category') {
         cmp = VESSEL_CATEGORIES[a.category].label.localeCompare(
           VESSEL_CATEGORIES[b.category].label,
@@ -112,6 +114,16 @@ export const VesselTable: React.FC<VesselTableProps> = ({
               </button>
             </th>
             <th className="py-2.5 px-4 font-medium text-right">Suunta (COG)</th>
+            <th className="py-2.5 px-4 font-medium text-right">
+              <button
+                type="button"
+                onClick={() => toggleSort('draught')}
+                className="inline-flex items-center gap-1 hover:text-slate-900 dark:hover:text-slate-100 cursor-pointer"
+              >
+                <span>Syväys</span>
+                <ArrowDownUp className="w-3 h-3" />
+              </button>
+            </th>
             <th className="py-2.5 px-4 font-medium">Määränpää</th>
             <th className="py-2.5 px-4 font-medium">Navigointitila</th>
             <th className="py-2.5 px-4 font-medium text-right">
@@ -158,6 +170,9 @@ export const VesselTable: React.FC<VesselTableProps> = ({
                 </td>
                 <td className="py-2 px-4 text-right font-mono text-slate-700 dark:text-slate-300">
                   {Math.round(v.cog)}° {formatCompassDirection(v.cog)}
+                </td>
+                <td className="py-2 px-4 text-right font-mono text-slate-700 dark:text-slate-300">
+                  {v.draught !== null ? `${v.draught.toFixed(1)} m` : '—'}
                 </td>
                 <td className="py-2 px-4 font-mono text-slate-600 dark:text-slate-300">
                   {v.destination || '—'}
