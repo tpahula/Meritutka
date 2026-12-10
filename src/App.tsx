@@ -14,6 +14,7 @@ import {
   VesselAnomaly,
   VesselCategory,
   VesselData,
+  VesselPhotoInfo,
 } from './types/maritime.ts';
 import {
   DEFAULT_THRESHOLDS,
@@ -59,6 +60,8 @@ export default function App() {
   const [weatherCache, setWeatherCache] = useState<Record<number, MarineWeather>>({});
   const [weatherLoading, setWeatherLoading] = useState(false);
   const [weatherError, setWeatherError] = useState<string | null>(null);
+  const [photoCache, setPhotoCache] = useState<Record<number, VesselPhotoInfo>>({});
+  const [photoLoading, setPhotoLoading] = useState(false);
 
   // Sync theme class on <html>
   useEffect(() => {
@@ -212,6 +215,42 @@ export default function App() {
       setWeatherError(null);
     }
   }, [selectedVessel, weatherCache, loadWeatherForVessel]);
+
+  useEffect(() => {
+    if (!selectedVessel) return;
+    if (photoCache[selectedVessel.mmsi]) {
+      setPhotoLoading(false);
+      return;
+    }
+
+    let cancelled = false;
+    setPhotoLoading(true);
+    const params = new URLSearchParams({
+      mmsi: String(selectedVessel.mmsi),
+      name: selectedVessel.name,
+    });
+    if (selectedVessel.imo) {
+      params.set('imo', String(selectedVessel.imo));
+    }
+
+    fetch(`/api/vessel-photo?${params.toString()}`)
+      .then((res) => (res.ok ? (res.json() as Promise<VesselPhotoInfo>) : null))
+      .then((data) => {
+        if (!cancelled && data) {
+          setPhotoCache((prev) => ({ ...prev, [selectedVessel.mmsi]: data }));
+        }
+      })
+      .catch(() => {
+        // Fallback to category image automatically
+      })
+      .finally(() => {
+        if (!cancelled) setPhotoLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedVessel, photoCache]);
 
   const handleSelectVessel = useCallback((vessel: VesselData, zoom?: number) => {
     setSelectedMmsi(vessel.mmsi);
@@ -510,6 +549,8 @@ export default function App() {
                   weather={weatherCache[selectedVessel.mmsi] ?? null}
                   weatherLoading={weatherLoading}
                   weatherError={weatherError}
+                  vesselPhoto={photoCache[selectedVessel.mmsi] ?? null}
+                  photoLoading={photoLoading}
                   onRetryWeather={() => loadWeatherForVessel(selectedVessel)}
                   onCenterMap={(v) => handleSelectVessel(v, 12)}
                   onClose={() => setSelectedMmsi(null)}

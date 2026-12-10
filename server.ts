@@ -8,6 +8,7 @@ import {
   SeaLevelPoint,
   TideSummary,
   VesselData,
+  VesselPhotoInfo,
 } from './src/types/maritime.ts';
 import {
   angleDiffDeg,
@@ -669,6 +670,235 @@ async function startServer() {
     }
 
     res.status(502).end();
+  });
+
+  // Vessel photo lookup via Wikimedia Commons (real ship photos by IMO/name)
+  const vesselPhotoCache = new Map<number, { data: VesselPhotoInfo; fetchedAt: number }>();
+  const PHOTO_TTL_MS = 24 * 60 * 60 * 1000;
+  const photoByteCache = new Map<string, { buf: Buffer; contentType: string }>();
+
+  function stripHtmlTags(raw: string | undefined): string | null {
+    if (!raw) return null;
+    const clean = raw.replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim();
+    return clean || null;
+  }
+
+  async function searchWikimediaShipPhoto(
+    mmsi: number,
+    name: string,
+    imo: number | null,
+  ): Promise<VesselPhotoInfo> {
+    const cached = vesselPhotoCache.get(mmsi);
+    const now = Date.now();
+    if (cached && now - cached.fetchedAt < PHOTO_TTL_MS) {
+      return cached.data;
+    }
+
+    const cleanName = name
+      .replace(/^(M\/S|MS|M\/V|MV|M\/T|MT|S\/Y|SY|SV|TUG)\s+/i, '')
+      .replace(/[^a-zA-Z0-9ÅÄÖåäö\s-]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+    const skipGeneric =
+      !cleanName || cleanName.startsWith('Alus ') || cleanName.length < 3;
+
+    const queries: string[] = [];
+    if (imo && imo > 1000000) {
+      queries.push(`"IMO ${imo}"`);
+    }
+    if (!skipGeneric) {
+      queries.push(`"${cleanName}" ship OR vessel OR ferry OR tanker OR tug OR boat`);
+    }
+
+    const nameTokens = cleanName
+      .toLowerCase()
+      .split(' ')
+      .filter((t) => t.length >= 3);
+
+    for (const q of queries) {
+      try {
+        const apiUrl =
+          `https://commons.wikimedia.org/w/api.php?action=query&generator=search` +
+          `&gsrnamespace=6&gsrsearch=${encodeURIComponent(q)}&gsrlimit=6` +
+          `&prop=imageinfo&iiprop=url|mime|extmetadata&iiurlwidth=800&format=json`;
+
+        const res = await fetch(apiUrl, {
+          headers: {
+            'User-Agent': 'Meritutka-AIS/1.0 (https://meri.digitraffic.fi)',
+            Accept: 'application/json',
+          },
+          signal: AbortSignal.timeout(6000),
+        });
+        if (!res.ok) continue;
+
+        const json = (await res.json()) as {
+          query?: {
+            pages?: Record<
+              string,
+              {
+                index?: number;
+                title?: string;
+                imageinfo?: {
+                  thumburl?: string;
+                  url?: string;
+                  descriptionurl?: string;
+                  mime?: string;
+                  extmetadata?: {
+                    Artist?: { value?: string };
+                    LicenseShortName?: { value?: string };
+                    ImageDescription?: { value?: string };
+                  };
+                }[];
+              }
+            >;
+          };
+        };
+
+        const pages = Object.values(json.query?.pages ?? {}).sort(
+          (a, b) => (a.index ?? 99) - (b.index ?? 99),
+        );
+
+        for (const page of pages) {
+          const info = page.imageinfo?.[0];
+          if (!info) continue;
+          const mime = info.mime ?? '';
+          if (
+            !mime.startsWith('image/jpeg') &&
+            !mime.startsWith('image/png') &&
+            !mime.startsWith('image/webp')
+          ) {
+            continue;
+          }
+
+          const titleText = (page.title ?? '').toLowerCase();
+          const descText = (
+            info.extmetadata?.ImageDescription?.value ?? ''
+          ).toLowerCase();
+          const combined = `${titleText} ${descText}`;
+
+          // Require IMO match OR all name tokens (or >=2 tokens) in title/description
+          const imoMatch = imo ? combined.includes(String(imo)) : false;
+          const matchedTokens = nameTokens.filter((t) => combined.includes(t));
+          const nameMatch =
+            nameTokens.length > 0 &&
+            matchedTokens.length >= Math.min(nameTokens.length, 2) &&
+            (nameTokens.length === 1
+              ? combined.includes(nameTokens[0])
+              : true);
+
+          if (!imoMatch && !nameMatch) continue;
+
+          // Exclude non-ship technical/map/interior close-ups when possible
+          if (
+            titleText.includes('flag') ||
+            titleText.includes('logo') ||
+            titleText.includes('map') ||
+            titleText.includes('chart')
+          ) {
+            continue;
+          }
+
+          const targetUrl = info.thumburl || info.url;
+          if (!targetUrl) continue;
+
+          const result: VesselPhotoInfo = {
+            mmsi,
+            found: true,
+            imageUrl: `/api/vessel-photo-image?url=${encodeURIComponent(targetUrl)}`,
+            source: 'wikimedia',
+            title: (page.title ?? '')
+              .replace(/^File:/i, '')
+              .replace(/\.[a-z0-9]+$/i, '')
+              .replace(/_/g, ' '),
+            author: stripHtmlTags(info.extmetadata?.Artist?.value),
+            license: stripHtmlTags(info.extmetadata?.LicenseShortName?.value),
+            pageUrl: info.descriptionurl ?? null,
+          };
+
+          vesselPhotoCache.set(mmsi, { data: result, fetchedAt: now });
+          return result;
+        }
+      } catch {
+        // Continue to next query or fallback
+      }
+    }
+
+    const notFound: VesselPhotoInfo = {
+      mmsi,
+      found: false,
+      imageUrl: null,
+      source: 'category',
+      title: null,
+      author: null,
+      license: null,
+      pageUrl: null,
+    };
+    vesselPhotoCache.set(mmsi, { data: notFound, fetchedAt: now });
+    return notFound;
+  }
+
+  app.get('/api/vessel-photo', async (req, res) => {
+    const mmsi = Number(req.query.mmsi);
+    const name = typeof req.query.name === 'string' ? req.query.name : '';
+    const imoRaw = Number(req.query.imo);
+    const imo = !Number.isNaN(imoRaw) && imoRaw > 0 ? imoRaw : null;
+
+    if (Number.isNaN(mmsi) || mmsi <= 0) {
+      res.status(400).json({ error: 'Virheellinen MMSI' });
+      return;
+    }
+
+    const photo = await searchWikimediaShipPhoto(mmsi, name, imo);
+    res.json(photo);
+  });
+
+  app.get('/api/vessel-photo-image', async (req, res) => {
+    const rawUrl = typeof req.query.url === 'string' ? req.query.url : '';
+    if (
+      !rawUrl.startsWith('https://thumb.wikimedia.org/') &&
+      !rawUrl.startsWith('https://upload.wikimedia.org/')
+    ) {
+      res.status(400).end();
+      return;
+    }
+
+    const hit = photoByteCache.get(rawUrl);
+    if (hit) {
+      res.setHeader('Content-Type', hit.contentType);
+      res.setHeader('Cache-Control', 'public, max-age=86400');
+      res.send(hit.buf);
+      return;
+    }
+
+    try {
+      const upstream = await fetch(rawUrl, {
+        headers: {
+          'User-Agent': 'Meritutka-AIS/1.0 (https://meri.digitraffic.fi)',
+          Accept: 'image/*',
+        },
+        signal: AbortSignal.timeout(8000),
+      });
+      if (!upstream.ok) {
+        res.status(502).end();
+        return;
+      }
+      const arrayBuf = await upstream.arrayBuffer();
+      const buf = Buffer.from(arrayBuf);
+      const contentType = upstream.headers.get('content-type') || 'image/jpeg';
+
+      if (photoByteCache.size >= 150) {
+        const oldest = photoByteCache.keys().next().value;
+        if (oldest) photoByteCache.delete(oldest);
+      }
+      photoByteCache.set(rawUrl, { buf, contentType });
+
+      res.setHeader('Content-Type', contentType);
+      res.setHeader('Cache-Control', 'public, max-age=86400');
+      res.send(buf);
+    } catch {
+      res.status(502).end();
+    }
   });
 
   if (process.env.NODE_ENV !== 'production') {

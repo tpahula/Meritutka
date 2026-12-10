@@ -116,3 +116,14 @@ export interface AnomalyThresholds {
   maxDriftDeg: number;
   staleMinutes: number;
 }
+
+export interface VesselPhotoInfo {
+  mmsi: number;
+  found: boolean;
+  imageUrl: string | null;
+  source: 'wikimedia' | 'category';
+  title: string | null;
+  author: string | null;
+  license: string | null;
+  pageUrl: string | null;
+}

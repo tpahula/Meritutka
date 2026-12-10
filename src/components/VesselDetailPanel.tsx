@@ -1,12 +1,14 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   AlertTriangle,
   Anchor,
   ArrowDownRight,
   ArrowUpRight,
+  Camera,
   Cloud,
   CloudRain,
   Compass,
+  ExternalLink,
   Eye,
   Gauge,
   MapPin,
@@ -23,7 +25,9 @@ import {
 import {
   MarineWeather,
   VesselAnomaly,
+  VesselCategory,
   VesselData,
+  VesselPhotoInfo,
 } from '../types/maritime.ts';
 import {
   VESSEL_CATEGORIES,
@@ -33,12 +37,24 @@ import {
   getShipTypeLabel,
 } from '../utils/ais.ts';
 
+const CATEGORY_IMAGES: Record<VesselCategory, string> = {
+  cargo: '/src/assets/images/vessel_cargo_1796896146333.jpg',
+  tanker: '/src/assets/images/vessel_tanker_1796896146758.jpg',
+  passenger: '/src/assets/images/vessel_passenger_1796896146975.jpg',
+  fishing: '/src/assets/images/vessel_fishing_1796896148793.jpg',
+  special: '/src/assets/images/vessel_special_1796896149028.jpg',
+  pleasure: '/src/assets/images/vessel_pleasure_1796896147532.jpg',
+  other: '/src/assets/images/vessel_cargo_1796896146333.jpg',
+};
+
 interface VesselDetailPanelProps {
   vessel: VesselData;
   anomalies: VesselAnomaly[];
   weather: MarineWeather | null;
   weatherLoading: boolean;
   weatherError: string | null;
+  vesselPhoto: VesselPhotoInfo | null;
+  photoLoading: boolean;
   onRetryWeather: () => void;
   onCenterMap: (vessel: VesselData) => void;
   onClose: () => void;
@@ -50,15 +66,31 @@ export const VesselDetailPanel: React.FC<VesselDetailPanelProps> = ({
   weather,
   weatherLoading,
   weatherError,
+  vesselPhoto,
+  photoLoading,
   onRetryWeather,
   onCenterMap,
   onClose,
 }) => {
+  const [realImgFailed, setRealImgFailed] = useState(false);
+  const [fallbackImgFailed, setFallbackImgFailed] = useState(false);
+
+  useEffect(() => {
+    setRealImgFailed(false);
+    setFallbackImgFailed(false);
+  }, [vessel.mmsi, vesselPhoto?.imageUrl]);
+
   const categoryMeta = VESSEL_CATEGORIES[vessel.category];
   const ageMin = Math.max(
     0,
     Math.round((Date.now() - vessel.timestampExternal) / 60000),
   );
+  const hasRealPhoto = Boolean(
+    vesselPhoto?.found && vesselPhoto.imageUrl && !realImgFailed,
+  );
+  const activeImageSrc = hasRealPhoto
+    ? vesselPhoto!.imageUrl!
+    : CATEGORY_IMAGES[vessel.category];
 
   return (
     <aside
@@ -117,6 +149,65 @@ export const VesselDetailPanel: React.FC<VesselDetailPanelProps> = ({
 
       {/* Scrollable Body */}
       <div className="flex-1 overflow-y-auto maritime-scroll divide-y divide-slate-200 dark:divide-slate-800">
+        {/* Vessel Photo Section */}
+        <section className="relative aspect-[16/9] w-full bg-slate-900 overflow-hidden shrink-0">
+          {!fallbackImgFailed ? (
+            <img
+              src={activeImageSrc}
+              alt={`${vessel.name} (${categoryMeta.label})`}
+              referrerPolicy="no-referrer"
+              onError={() => {
+                if (hasRealPhoto) {
+                  setRealImgFailed(true);
+                } else {
+                  setFallbackImgFailed(true);
+                }
+              }}
+              className="w-full h-full object-cover"
+            />
+          ) : (
+            <div className="w-full h-full flex flex-col items-center justify-center bg-gradient-to-br from-slate-800 to-slate-950 text-slate-400">
+              <Ship className="w-8 h-8 mb-1.5 opacity-70" />
+              <span className="text-xs font-medium">{vessel.name}</span>
+            </div>
+          )}
+
+          {/* Scrim for high-contrast caption */}
+          <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/85 via-black/45 to-transparent px-4 pt-8 pb-2.5 flex items-end justify-between gap-2 text-[11px] text-slate-200">
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5 font-medium text-white">
+                <Camera className="w-3 h-3 shrink-0 text-sky-400" />
+                <span className="truncate">
+                  {photoLoading && !hasRealPhoto
+                    ? 'Haetaan aluskuvaa...'
+                    : hasRealPhoto
+                      ? 'Valokuva · Wikimedia Commons'
+                      : `Tyyppikuva · ${categoryMeta.label}`}
+                </span>
+              </div>
+              {hasRealPhoto && vesselPhoto?.author && (
+                <div className="text-[10px] text-slate-300 truncate mt-0.5">
+                  {vesselPhoto.author}
+                  {vesselPhoto.license ? ` · ${vesselPhoto.license}` : ''}
+                </div>
+              )}
+            </div>
+
+            {hasRealPhoto && vesselPhoto?.pageUrl && (
+              <a
+                href={vesselPhoto.pageUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 text-[10px] text-sky-300 hover:text-sky-200 hover:underline shrink-0"
+                title="Avaa kuvan tiedot Wikimedia Commonsissa"
+              >
+                <span>Lähde</span>
+                <ExternalLink className="w-2.5 h-2.5" />
+              </a>
+            )}
+          </div>
+        </section>
+
         {/* Active Anomalies Section */}
         {anomalies.length > 0 && (
           <section className="px-5 py-4 bg-red-50/50 dark:bg-red-950/20">
