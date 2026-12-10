@@ -1,0 +1,76 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  :root {
+    --font-display: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+    --font-sans: 'DM Sans', system-ui, -apple-system, sans-serif;
+    --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+  }
+
+  body {
+    font-family: var(--font-sans);
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  }
+
+  h1, h2, h3, .font-display {
+    font-family: var(--font-display);
+  }
+
+  .font-mono {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+/* Custom Leaflet container integration */
+.leaflet-container {
+  font-family: var(--font-sans);
+  background: #0b192c;
+  outline: none;
+}
+
+html:not(.dark) .leaflet-container {
+  background: #d4e7f5;
+}
+
+html.dark .meritutka-base-tiles {
+  filter: invert(1) hue-rotate(195deg) brightness(0.88) contrast(1.06) saturate(0.65);
+}
+
+.leaflet-control-attribution {
+  font-size: 10px !important;
+  background: rgba(15, 23, 42, 0.72) !important;
+  color: #94a3b8 !important;
+  backdrop-filter: blur(6px);
+  border-top-left-radius: 6px;
+}
+
+.leaflet-control-attribution a {
+  color: #38bdf8 !important;
+}
+
+html:not(.dark) .leaflet-control-attribution {
+  background: rgba(248, 250, 252, 0.85) !important;
+  color: #475569 !important;
+}
+
+html:not(.dark) .leaflet-control-attribution a {
+  color: #0284c7 !important;
+}
+
+/* Subtle custom scrollbars */
+.maritime-scroll::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+.maritime-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+.maritime-scroll::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.25);
+  border-radius: 3px;
+}
+.maritime-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(148, 163, 184, 0.45);
+}
